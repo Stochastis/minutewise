@@ -33,6 +33,43 @@ function save(...keys) {
   return chrome.storage.local.set(out);
 }
 
+// ---------- diagnostics ----------
+// One storage key per entry ('diag:<time>:...'); pages on YouTube write their
+// own entries the same way. Settings → Diagnostics reads and copies them.
+
+let diagSeq = 0;
+function diag(ev, data = {}) {
+  const t = Date.now();
+  chrome.storage.local.set({ [`diag:${t}:bg:${diagSeq++}`]: { t, src: 'bg', ev, ...data } }).catch(() => {});
+}
+
+async function pruneDiag() {
+  const all = await chrome.storage.local.get(null);
+  const keys = Object.keys(all).filter(k => k.startsWith('diag:')).sort((a, b) => all[a].t - all[b].t);
+  const cutoff = Date.now() - 24 * 3600 * 1000;
+  const drop = keys.filter((k, i) => all[k].t < cutoff || i < keys.length - 1500);
+  if (drop.length) await chrome.storage.local.remove(drop);
+}
+
+const isYouTube = url => { try { return /(^|\.)youtube\.com$/.test(new URL(url).hostname); } catch { return false; } };
+const pageRef = url => { try { const u = new URL(url); return u.pathname === '/watch' ? `watch?v=${u.searchParams.get('v')}` : u.pathname; } catch { return String(url).slice(0, 80); } };
+
+// Watch YouTube tabs load, and note any that never check in.
+const checkIns = {};     // tabId -> time of the last check-in
+const loadingSince = {}; // tabId -> time the current load started
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  const url = info.url || tab.url || tab.pendingUrl || '';
+  if (!isYouTube(url) || !info.status) return;
+  diag(`tab ${info.status}`, { tab: tabId, page: pageRef(url), active: tab.active, discarded: tab.discarded, frozen: tab.frozen });
+  if (info.status === 'loading') loadingSince[tabId] = Date.now();
+  if (info.status === 'complete') {
+    const since = loadingSince[tabId] || 0;
+    setTimeout(() => {
+      if (!(checkIns[tabId] >= since)) diag('NO CHECK-IN from this tab', { tab: tabId, page: pageRef(url) });
+    }, 5000);
+  }
+});
+
 function addLog(type, detail) {
   S.log.push({ at: Date.now(), type, detail });
   if (S.log.length > 500) S.log.splice(0, S.log.length - 500);
@@ -230,13 +267,15 @@ function prune() {
   save('usage', 'opens', 'videos', 'sessions');
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async details => {
   await ready;
+  diag('extension installed or updated', { reason: details.reason, version: chrome.runtime.getManifest().version });
   await syncRules();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await ready;
+  diag('browser started');
   prune();
   await syncRules();
 });
@@ -250,6 +289,7 @@ chrome.alarms.onAlarm.addListener(async alarm => {
     return;
   }
   if (alarm.name === 'tick') {
+    pruneDiag();
     for (const [gid, s] of Object.entries(S.sessions)) if (s.endsAt <= Date.now()) await endSession(gid);
     await endSessionsWithNoTabs();
     await syncRules();
@@ -262,8 +302,12 @@ chrome.tabs.onRemoved.addListener(() => { ready.then(endSessionsWithNoTabs); });
 
 const handlers = {
   // Content script on any page: is this site limited?
-  async hello(msg) {
+  async hello(msg, sender) {
     const g = findGroupForUrl(S.config, msg.url);
+    if (sender.tab && isYouTube(msg.url)) {
+      checkIns[sender.tab.id] = Date.now();
+      diag('check-in received', { tab: sender.tab.id, load: msg.load, page: pageRef(msg.url), limited: !!g });
+    }
     if (!g) return { limited: false };
     return { limited: true, group: { id: g.id, name: g.name, type: g.type, youtube: g.youtube || null }, status: statusFor(g) };
   },
@@ -294,13 +338,15 @@ const handlers = {
   },
 
   // YouTube per-video gate
-  async videoInfo(msg) {
+  async videoInfo(msg, sender) {
+    diag('video info asked', { tab: sender.tab && sender.tab.id, video: msg.videoId });
     const g = groupById(msg.groupId);
     if (!g) return null;
     const v = (S.videos[today()] || {})[msg.videoId];
     return { approved: !!(v && v.approved), charged: v ? v.charged : 0, status: statusFor(g) };
   },
-  async approveVideo(msg) {
+  async approveVideo(msg, sender) {
+    diag('video approved', { tab: sender.tab && sender.tab.id, video: msg.videoId });
     const dk = today();
     S.videos[dk] = S.videos[dk] || {};
     const v = S.videos[dk][msg.videoId] || (S.videos[dk][msg.videoId] = { charged: 0 });

@@ -91,6 +91,52 @@ function renderLog(log) {
   }
 }
 
+// ---------- diagnostics ----------
+
+async function diagEntries() {
+  const all = await chrome.storage.local.get(null);
+  return Object.entries(all).filter(([k]) => k.startsWith('diag:')).map(([, v]) => v).sort((a, b) => a.t - b.t);
+}
+
+function diagText(entries) {
+  const time = t => { const d = new Date(t); return `${d.toLocaleTimeString([], { hour12: false })}.${String(d.getMilliseconds()).padStart(3, '0')}`; };
+  const lines = [
+    `Threshold ${chrome.runtime.getManifest().version} diagnostics, copied ${new Date().toString()}`,
+    navigator.userAgent,
+    `${entries.length} entries. page = a YouTube tab (each load has its own id); bg = the background worker. vis: v = tab showing, h = hidden.`,
+    '',
+  ];
+  for (const e of entries) {
+    const { t, src, ev, load, vis, page, ...rest } = e;
+    const who = src === 'page' ? `page ${load} ${vis}` : `bg${load ? ` (from page ${load})` : ''}`;
+    const extra = Object.entries(rest).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(' ');
+    lines.push(`${time(t)}  ${who}  ${page ? `[${page}] ` : ''}${ev}${extra ? `  ${extra}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+async function copyDiagnostics() {
+  const entries = await diagEntries();
+  const text = diagText(entries);
+  try {
+    await navigator.clipboard.writeText(text);
+    $('diag-msg').textContent = `Copied ${entries.length} entries.`;
+  } catch {
+    // Clipboard refused: show it in a box to copy by hand.
+    const ta = el('textarea', { readOnly: true, rows: 12, style: 'width:100%;margin-top:8px;font:12px monospace' });
+    ta.value = text;
+    $('diag-msg').after(ta);
+    ta.select();
+    $('diag-msg').textContent = 'Select all and copy the text below.';
+  }
+}
+
+async function clearDiagnostics() {
+  const all = await chrome.storage.local.get(null);
+  await chrome.storage.local.remove(Object.keys(all).filter(k => k.startsWith('diag:')));
+  $('diag-msg').textContent = 'Cleared.';
+}
+
 // ---------- read the form back into a config ----------
 
 function readForm() {
@@ -274,6 +320,8 @@ $('addGroup').addEventListener('click', addGroup);
 $('startWait').addEventListener('click', startWait);
 $('cancelConfirm').addEventListener('click', async () => { $('confirm').hidden = true; await load(); message('Kept your rules. Unsaved edits were discarded.'); });
 $('cancelWait').addEventListener('click', cancelWait);
+$('diag-copy').addEventListener('click', copyDiagnostics);
+$('diag-clear').addEventListener('click', clearDiagnostics);
 document.addEventListener('input', e => { if (e.target.closest('.page')) markDirty(); });
 
 chrome.extension.isAllowedIncognitoAccess().then(ok => { $('incognito').hidden = ok; });

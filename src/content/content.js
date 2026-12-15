@@ -34,6 +34,24 @@
   const onYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
   let helloPending = true;
 
+  // ---------- diagnostics ----------
+  // On YouTube, each step is written straight to the extension's storage (one
+  // key per entry, so tabs never overwrite each other). Settings → Diagnostics
+  // shows it and copies it out. Kept for a day, pruned by the background worker.
+  const loadId = Math.random().toString(36).slice(2, 6);
+  let traceSeq = 0;
+  const pageRef = () => {
+    if (location.pathname === '/watch') return `watch?v=${new URLSearchParams(location.search).get('v')}`;
+    return location.pathname;
+  };
+  function trace(ev, data = {}) {
+    if (!onYouTube) return;
+    const entry = { t: Date.now(), src: 'page', load: loadId, page: pageRef(), vis: document.visibilityState[0], ev, ...data };
+    try {
+      chrome.storage.local.set({ [`diag:${entry.t}:${loadId}:${traceSeq++}`]: entry }).catch(() => {});
+    } catch { /* extension reloaded */ }
+  }
+
   const send = msg => new Promise(resolve => {
     try {
       chrome.runtime.sendMessage(msg, r => { void chrome.runtime.lastError; resolve(r); });
@@ -48,11 +66,22 @@
   // and the video has been approved. This doesn't depend on the 1-second loop,
   // so a tab that loads in the background is covered from the first moment.
   if (onYouTube) {
+    let lastPlayTrace = '';
     document.addEventListener('play', e => {
-      if (helloPending || (group && group.type === 'youtube' && mustHold())) {
-        e.target.pause();
+      const hold = helloPending || (group && group.type === 'youtube' && mustHold());
+      const id = ytVideoId();
+      const why = helloPending ? 'still checking in' : !group ? 'page not limited'
+        : overlayKind ? `cover up (${overlayKind})` : id ? (approved.has(id) ? 'approved' : 'not approved') : 'not a video page';
+      const key = `${hold}|${why}|${id}`;
+      if (key !== lastPlayTrace) { // one line per change, not per play event
+        lastPlayTrace = key;
+        trace(hold ? 'play stopped' : 'play allowed', { why, video: id, ad: !!document.querySelector('.ad-showing') });
       }
+      if (hold) e.target.pause();
     }, true);
+    trace('script loaded', { version: chrome.runtime.getManifest().version, ready: document.readyState });
+    document.addEventListener('visibilitychange', () => trace(document.visibilityState === 'visible' ? 'tab shown' : 'tab hidden'));
+    addEventListener('pagehide', () => trace('page closing'));
   }
 
   const visibleAndFocused = () => document.visibilityState === 'visible' && document.hasFocus();
@@ -352,21 +381,27 @@
   async function maybeShowVideoGate(id) {
     if (gateShownFor === id) return;
     gateShownFor = id;
+    trace('prompt: preparing', { video: id });
     // A tab opened in the background waits until you look at it, so the
     // prompt shows today's numbers as they are then.
+    if (document.visibilityState !== 'visible') trace('prompt: waiting for tab to be shown', { video: id });
     await whenVisible();
     // Give the player a moment (up to ~3 s) to know the length.
     for (let i = 0; i < 6 && ytVideoId() === id && !ytDuration(id); i++) {
       await new Promise(r => setTimeout(r, 500));
     }
-    if (ytVideoId() !== id || gateFor !== id || overlayKind === 'state') return;
+    if (ytVideoId() !== id || gateFor !== id || overlayKind === 'state') {
+      trace('prompt: dropped', { video: id, now: ytVideoId(), gateFor, overlayKind });
+      return;
+    }
     const info = await send({ type: 'videoInfo', groupId: group.id, videoId: id });
-    if (!info) { log('no answer for video', id, '- will try again'); gateShownFor = null; return; }
+    if (!info) { trace('prompt: no answer', { video: id }); log('no answer for video', id, '- will try again'); gateShownFor = null; return; }
     // Every fresh load of a video asks again (reloads included). Only going
     // back and forth within this page skips the prompt (the 'approved' set).
     applyStatus(info.status);
-    if (overlayKind === 'state' || gateFor !== id) return;
+    if (overlayKind === 'state' || gateFor !== id) { trace('prompt: dropped after answer', { video: id, gateFor, overlayKind }); return; }
     renderVideoGate(id, info.charged);
+    trace('prompt: shown', { video: id, length: Math.round(ytDuration(id)), cover: !coverEl.hidden, attached: host.isConnected });
     log('asking about video', id);
   }
 
@@ -412,6 +447,7 @@
   }
 
   async function approve(id, tell, title, duration) {
+    trace('watch pressed', { video: id });
     approved.add(id);
     if (tell) await send({ type: 'approveVideo', groupId: group.id, videoId: id, title, duration });
     if (gateFor === id) gateFor = null;
@@ -428,6 +464,7 @@
     });
   }
 
+  let unheldWarned = null;
   function youtubeTick() {
     const yt = group.youtube || {};
     if (yt.blockShorts && location.pathname.startsWith('/shorts')) {
@@ -446,12 +483,16 @@
       if (overlayKind === 'video') hideCover();
       gateView = null;
       gateFor = id && !approved.has(id) ? id : null;
+      trace('video page', { video: id, gateFor });
     }
     const v = ytVideo();
     if (gateFor && overlayKind !== 'state') maybeShowVideoGate(gateFor);
     if (gateFor) refreshVideoGate(gateFor);
     if (id && !approved.has(id) && !gateFor) gateFor = id; // belt and braces
-    if (mustHold() || gateFor) { pauseAllMedia(); if (v) lastTime = v.currentTime; return; }
+    if (mustHold() || gateFor) {
+      if (v && !v.paused && unheldWarned !== id) { unheldWarned = id; trace('video was playing while held; pausing', { video: id, overlayKind, gateFor }); }
+      pauseAllMedia(); if (v) lastTime = v.currentTime; return;
+    }
 
     if (id && v && !v.paused && !ytAd()) {
       const t = v.currentTime;
@@ -490,8 +531,12 @@
 
   // ---------- main loop ----------
 
+  let tickFailed = false;
   function tick() {
-    try { tickInner(); } catch (e) { console.error('[Threshold] tick failed', e); }
+    try { tickInner(); } catch (e) {
+      console.error('[Threshold] tick failed', e);
+      if (!tickFailed) { tickFailed = true; trace('error in loop', { error: String((e && e.stack) || e).slice(0, 300) }); }
+    }
   }
 
   function tickInner() {
@@ -519,10 +564,11 @@
     try {
       for (let i = 0; ; i++) {
         if (!chrome.runtime || !chrome.runtime.id) return null; // extension removed or reloaded
-        const res = await send({ type: 'hello', url: location.href });
+        const res = await send({ type: 'hello', url: location.href, load: loadId });
+        trace('check-in', { try: i + 1, answer: res ? (res.limited ? `limited (${res.group.name}, ${res.status && res.status.state})` : 'not limited') : 'none' });
         if (res) return res;
         log(`no answer from the extension (try ${i + 1}), trying again`);
-        if (i === 4 && onYouTube) showWaitingCover();
+        if (i === 4 && onYouTube) { trace('showing "starting" notice'); showWaitingCover(); }
         await Promise.race([sleep(Math.min(5000, 250 * 2 ** i)), new Promise(r => { wake = r; })]);
       }
     } finally {
@@ -543,6 +589,7 @@
     const res = await hello();
     helloPending = false;
     if (!res || !res.limited) {
+      trace('not limiting this page', { reason: res ? 'site not in a group' : 'extension unavailable' });
       if (host) host.remove();
       log(res ? 'this site is not limited' : 'extension unavailable; not limiting this page');
       return;
@@ -552,6 +599,7 @@
     if (overlayKind === 'waiting') hideCover();
     if (group.type === 'youtube') youtubeSetup();
     applyStatus(res.status);
+    trace('set up', { group: group.name, state: res.status && res.status.state, timerShown: !timerEl.hidden, attached: host.isConnected });
     log(`limiting this page (group "${group.name}", ${document.visibilityState})`);
     tick();
     setInterval(tick, 1000);
