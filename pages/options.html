@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Threshold settings</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="page">
+    <header>
+      <h1>Threshold settings</h1>
+      <p class="muted" id="lockline">Tightening saves straight away. Loosening needs a wait first.</p>
+    </header>
+
+    <div class="banner warn" id="incognito" hidden>
+      Threshold isn't allowed in private windows yet, so private windows skip every limit.
+      Open <b>brave://extensions</b>, find Threshold, choose <b>Details</b> and turn on <b>Allow in Private</b>.
+    </div>
+    <div class="banner good" id="unlocked" hidden>
+      Unlocked. Make your changes and press <b>Save</b>. Settings lock again when you save or close this page.
+    </div>
+    <div class="banner" id="welcome" hidden>
+      Welcome. Your starting rules are filled in below. Check them, then turn on <b>Allow in Private</b> for Threshold in brave://extensions.
+    </div>
+
+    <section id="groups"></section>
+    <button id="addGroup">Add a group</button>
+
+    <section class="panel">
+      <h2>General</h2>
+      <div class="grid2">
+        <label>Gate wait before the buttons unlock <span><input type="number" id="gateWaitSeconds" min="0" max="120"> seconds</span></label>
+        <label>Settings wait to loosen rules <span><input type="number" id="settingsWaitMinutes" min="1" max="60"> minutes</span></label>
+        <label>New day starts at <span><select id="dayResetHour"></select></span></label>
+      </div>
+      <h3>Night mode</h3>
+      <div class="grid2">
+        <label class="check"><input type="checkbox" id="nightEnabled"> Make the settings wait longer at night</label>
+        <label>From <span><input type="time" id="nightStart"> to <input type="time" id="nightEnd"></span></label>
+        <label>Wait multiplier <span><input type="number" id="nightMultiplier" min="1" max="6" step="0.5">×</span></label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Saved for later</h2>
+      <ul id="saved" class="list"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>History</h2>
+      <ul id="log" class="list small"></ul>
+    </section>
+
+    <div class="savebar">
+      <span id="message" class="muted"></span>
+      <button class="primary" id="save">Save</button>
+    </div>
+  </div>
+
+  <div class="modal" id="confirm" hidden>
+    <div class="modal-card">
+      <h2>These changes loosen your rules</h2>
+      <ul id="reasons" class="list"></ul>
+      <p class="muted" id="waitExplain"></p>
+      <div class="buttons">
+        <button class="primary" id="startWait">Start the wait</button>
+        <button id="cancelConfirm">Keep my rules as they are</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="waitscreen" id="wait" hidden>
+    <div class="card">
+      <h1 id="waitClock">5:00</h1>
+      <p>Stay on this tab. Switching tabs or windows, or missing a check, restarts the timer.</p>
+      <p class="muted" id="waitNote"></p>
+      <div class="buttons"><button id="cancelWait">Give up and keep my rules</button></div>
+    </div>
+    <button class="primary still" id="still" hidden>Still here</button>
+  </div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

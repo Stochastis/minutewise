@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Threshold</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { width: 320px; padding: 16px; }
+    .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .row:last-of-type { border-bottom: 0; }
+    .row .top { display: flex; justify-content: space-between; font-weight: 600; }
+    .bar { height: 6px; background: #2a2d33; border-radius: 3px; margin-top: 8px; overflow: hidden; }
+    .bar div { height: 100%; background: var(--text); }
+    .bar div.low { background: var(--warn); }
+    .actions { margin-top: 14px; display: flex; gap: 8px; }
+    .actions button { flex: 1; padding: 8px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="banner warn small" id="incognito" hidden style="background:#3b2a0a;border:1px solid #92400e;border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+    Not allowed in private windows yet. Turn on "Allow in Private" in brave://extensions.
+  </div>
+  <div id="groups"></div>
+  <p class="small muted" id="saved"></p>
+  <div class="actions"><button id="settings">Settings</button></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
