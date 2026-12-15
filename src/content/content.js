@@ -29,6 +29,11 @@
   let pendingBrowseSeconds = 0;
   let pendingVideoMeta = null;
 
+  const log = (...a) => console.info('[Threshold]', ...a);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const onYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+  let helloPending = true;
+
   const send = msg => new Promise(resolve => {
     try {
       chrome.runtime.sendMessage(msg, r => { void chrome.runtime.lastError; resolve(r); });
@@ -37,6 +42,17 @@
 
   for (const ev of ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'scroll']) {
     addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+  }
+
+  // On YouTube, nothing plays until this script has heard from the extension
+  // and the video has been approved. This doesn't depend on the 1-second loop,
+  // so a tab that loads in the background is covered from the first moment.
+  if (onYouTube) {
+    document.addEventListener('play', e => {
+      if (helloPending || (group && group.type === 'youtube' && mustHold())) {
+        e.target.pause();
+      }
+    }, true);
   }
 
   const visibleAndFocused = () => document.visibilityState === 'visible' && document.hasFocus();
@@ -268,6 +284,13 @@
 
   // ---------- YouTube ----------
 
+  // A video page whose video hasn't been approved on this page load, or any
+  // page with a cover up, must not play.
+  const mustHold = () => {
+    if (overlayKind) return true;
+    const id = ytVideoId();
+    return !!id && !approved.has(id);
+  };
   const ytVideoId = () => (location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : null);
   const ytVideo = () => document.querySelector('#movie_player video, video.html5-main-video') || document.querySelector('video');
   const ytAd = () => !!document.querySelector('.html5-video-player.ad-showing');
@@ -338,12 +361,13 @@
     }
     if (ytVideoId() !== id || gateFor !== id || overlayKind === 'state') return;
     const info = await send({ type: 'videoInfo', groupId: group.id, videoId: id });
-    if (!info) return;
+    if (!info) { log('no answer for video', id, '- will try again'); gateShownFor = null; return; }
     // Every fresh load of a video asks again (reloads included). Only going
     // back and forth within this page skips the prompt (the 'approved' set).
     applyStatus(info.status);
     if (overlayKind === 'state' || gateFor !== id) return;
     renderVideoGate(id, info.charged);
+    log('asking about video', id);
   }
 
   function renderVideoGate(id, charged) {
@@ -426,7 +450,8 @@
     const v = ytVideo();
     if (gateFor && overlayKind !== 'state') maybeShowVideoGate(gateFor);
     if (gateFor) refreshVideoGate(gateFor);
-    if (overlayKind || gateFor) { pauseAllMedia(); if (v) lastTime = v.currentTime; return; }
+    if (id && !approved.has(id) && !gateFor) gateFor = id; // belt and braces
+    if (mustHold() || gateFor) { pauseAllMedia(); if (v) lastTime = v.currentTime; return; }
 
     if (id && v && !v.paused && !ytAd()) {
       const t = v.currentTime;
@@ -447,10 +472,6 @@
   }
 
   function youtubeSetup() {
-    // Keep a gated or covered video from playing, however play was triggered.
-    document.addEventListener('play', e => {
-      if (overlayKind || (gateFor && gateFor === ytVideoId())) e.target.pause();
-    }, true);
     if (group.youtube && group.youtube.blockShorts) {
       const css = document.createElement('style');
       css.textContent = `ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts],
@@ -470,6 +491,10 @@
   // ---------- main loop ----------
 
   function tick() {
+    try { tickInner(); } catch (e) { console.error('[Threshold] tick failed', e); }
+  }
+
+  function tickInner() {
     tickCount++;
     attach();
     if (group.type === 'youtube') {
@@ -484,15 +509,57 @@
     if (tickCount % REPORT_EVERY_S === 0) report();
   }
 
+  // Ask the extension whether this site is limited. Keep asking if there's no
+  // answer (e.g. the extension's background worker was still waking up), and
+  // ask again straight away when the tab is brought to the front.
+  async function hello() {
+    let wake = null;
+    const onVisible = () => { if (wake) wake(); };
+    document.addEventListener('visibilitychange', onVisible);
+    try {
+      for (let i = 0; ; i++) {
+        if (!chrome.runtime || !chrome.runtime.id) return null; // extension removed or reloaded
+        const res = await send({ type: 'hello', url: location.href });
+        if (res) return res;
+        log(`no answer from the extension (try ${i + 1}), trying again`);
+        if (i === 4 && onYouTube) showWaitingCover();
+        await Promise.race([sleep(Math.min(5000, 250 * 2 ** i)), new Promise(r => { wake = r; })]);
+      }
+    } finally {
+      document.removeEventListener('visibilitychange', onVisible);
+    }
+  }
+
+  function showWaitingCover() {
+    if (!host) buildUi();
+    showCover('waiting', {
+      title: 'Threshold is starting…',
+      lines: ['Videos stay paused until it has checked your limits. If this doesn\'t go away, reload the page.'],
+      buttons: [{ label: 'Reload page', primary: true, onClick: () => location.reload() }],
+    });
+  }
+
   async function start() {
-    const res = await send({ type: 'hello', url: location.href });
-    if (!res || !res.limited) return;
+    const res = await hello();
+    helloPending = false;
+    if (!res || !res.limited) {
+      if (host) host.remove();
+      log(res ? 'this site is not limited' : 'extension unavailable; not limiting this page');
+      return;
+    }
     group = res.group;
-    buildUi();
+    if (!host) buildUi();
+    if (overlayKind === 'waiting') hideCover();
     if (group.type === 'youtube') youtubeSetup();
     applyStatus(res.status);
+    log(`limiting this page (group "${group.name}", ${document.visibilityState})`);
+    tick();
     setInterval(tick, 1000);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') report(true); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      tick();
+      report(true);
+    });
     document.addEventListener('fullscreenchange', renderTimer);
   }
 

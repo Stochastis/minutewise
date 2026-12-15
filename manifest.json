@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Threshold",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Open time-wasting sites on purpose: daily budgets per group, a gate before each visit, a prompt before each YouTube video, and a wait before loosening the rules.",
   "permissions": [
     "storage",
