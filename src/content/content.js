@@ -52,6 +52,31 @@
     } catch { /* extension reloaded */ }
   }
 
+  // ---------- tab shown / hidden ----------
+  // Don't trust the page's 'visibilitychange' event alone: on YouTube, Brave's
+  // background-playback feature (and similar scripts) swallow it so the site
+  // thinks it's always visible. This script's own view of visibilityState is
+  // still accurate, so it is also checked directly a few times a second.
+  const visWatchers = new Set();
+  let lastVis = document.visibilityState;
+  let visWatching = false;
+  function checkVis(via) {
+    const v = document.visibilityState;
+    if (v === lastVis) return;
+    lastVis = v;
+    trace(v === 'visible' ? 'tab shown' : 'tab hidden', via === 'event' ? {} : { via: 'check (no event)' });
+    for (const f of [...visWatchers]) { try { f(v); } catch (e) { console.error('[Threshold]', e); } }
+  }
+  function watchVisibility() {
+    if (visWatching) return;
+    visWatching = true;
+    addEventListener('visibilitychange', () => checkVis('event'), true);
+    document.addEventListener('visibilitychange', () => checkVis('event'));
+    addEventListener('focus', () => checkVis('focus'), true);
+    setInterval(() => checkVis('poll'), 250);
+  }
+  const onShown = f => { const w = v => { if (v === 'visible') f(); }; visWatchers.add(w); return () => visWatchers.delete(w); };
+
   const send = msg => new Promise(resolve => {
     try {
       chrome.runtime.sendMessage(msg, r => { void chrome.runtime.lastError; resolve(r); });
@@ -80,7 +105,7 @@
       if (hold) e.target.pause();
     }, true);
     trace('script loaded', { version: chrome.runtime.getManifest().version, ready: document.readyState });
-    document.addEventListener('visibilitychange', () => trace(document.visibilityState === 'visible' ? 'tab shown' : 'tab hidden'));
+    watchVisibility();
     addEventListener('pagehide', () => trace('page closing'));
   }
 
@@ -370,12 +395,7 @@
 
   const whenVisible = () => new Promise(resolve => {
     if (document.visibilityState === 'visible') return resolve();
-    const f = () => {
-      if (document.visibilityState !== 'visible') return;
-      document.removeEventListener('visibilitychange', f);
-      resolve();
-    };
-    document.addEventListener('visibilitychange', f);
+    const stop = onShown(() => { stop(); resolve(); });
   });
 
   async function maybeShowVideoGate(id) {
@@ -559,8 +579,7 @@
   // ask again straight away when the tab is brought to the front.
   async function hello() {
     let wake = null;
-    const onVisible = () => { if (wake) wake(); };
-    document.addEventListener('visibilitychange', onVisible);
+    const stopWatch = onShown(() => { if (wake) wake(); });
     try {
       for (let i = 0; ; i++) {
         if (!chrome.runtime || !chrome.runtime.id) return null; // extension removed or reloaded
@@ -572,7 +591,7 @@
         await Promise.race([sleep(Math.min(5000, 250 * 2 ** i)), new Promise(r => { wake = r; })]);
       }
     } finally {
-      document.removeEventListener('visibilitychange', onVisible);
+      stopWatch();
     }
   }
 
@@ -603,11 +622,8 @@
     log(`limiting this page (group "${group.name}", ${document.visibilityState})`);
     tick();
     setInterval(tick, 1000);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible') return;
-      tick();
-      report(true);
-    });
+    watchVisibility();
+    onShown(() => { tick(); report(true); });
     document.addEventListener('fullscreenchange', renderTimer);
   }
 
