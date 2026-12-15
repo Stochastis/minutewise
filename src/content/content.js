@@ -129,7 +129,13 @@
     }
     for (const line of lines) {
       const p = document.createElement('p');
-      p.textContent = line;
+      if (Array.isArray(line)) {
+        const b = document.createElement('b');
+        b.textContent = `${line[0]}: `;
+        p.append(b, line[1]);
+      } else {
+        p.textContent = line;
+      }
       card.append(p);
     }
     const box = document.createElement('div');
@@ -144,6 +150,9 @@
     card.append(box);
     coverEl.hidden = false;
     pauseAllMedia();
+    // A fullscreen video would sit on top of the cover, so leave fullscreen.
+    const fs = document.fullscreenElement;
+    if (fs && !fs.contains(host)) document.exitFullscreen().catch(() => {});
   }
 
   function hideCover() {
@@ -186,8 +195,18 @@
     return `${h12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h >= 12 ? 'PM' : 'AM'}`;
   }
 
+  // True when a video fills the screen: real fullscreen, or a video as big
+  // as the window (e.g. browser fullscreen with the player maximised).
+  function videoIsFullscreen() {
+    if (document.fullscreenElement) return true;
+    return [...document.querySelectorAll('video')].some(v => {
+      const r = v.getBoundingClientRect();
+      return r.width >= innerWidth * 0.98 && r.height >= innerHeight * 0.98;
+    });
+  }
+
   function renderTimer() {
-    if (!status || status.state !== 'open') { timerEl.hidden = true; return; }
+    if (!status || status.state !== 'open' || videoIsFullscreen()) { timerEl.hidden = true; return; }
     const elapsed = (Date.now() - statusAt) / 1000;
     const main = timerEl.querySelector('.main');
     const why = timerEl.querySelector('.why');
@@ -252,31 +271,69 @@
   const ytVideoId = () => (location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : null);
   const ytVideo = () => document.querySelector('#movie_player video, video.html5-main-video') || document.querySelector('video');
   const ytAd = () => !!document.querySelector('.html5-video-player.ad-showing');
-  const ytTitle = () => {
-    const h = document.querySelector('ytd-watch-metadata h1, h1.title');
-    return (h && h.textContent.trim()) || document.title.replace(/ - YouTube$/, '').trim();
-  };
-  function ytDuration(id) {
-    const v = ytVideo();
-    if (!v || ytAd() || !isFinite(v.duration) || v.duration <= 0) return 0;
-    const flexy = document.querySelector('ytd-watch-flexy[video-id]');
-    if (flexy && flexy.getAttribute('video-id') !== id) return 0; // player still on the previous video
-    return v.duration;
+  // Ask YouTube's player (through youtube-main.js) about the current video.
+  function ytPlayer() {
+    const root = document.documentElement;
+    delete root.dataset.thresholdPlayer;
+    document.dispatchEvent(new CustomEvent('threshold:ask'));
+    try { return JSON.parse(root.dataset.thresholdPlayer || '{}'); } catch { return {}; }
   }
+  const ytPageOn = id => {
+    const flexy = document.querySelector('ytd-watch-flexy[video-id]');
+    return !flexy || flexy.getAttribute('video-id') === id; // false while the page still shows the previous video
+  };
+  const parseClock = t => String(t).trim().split(':').reduce((acc, n) => acc * 60 + Number(n), 0);
+
+  function ytTitle(id) {
+    const p = ytPlayer();
+    if (p.id === id && p.title) return p.title;
+    const h = document.querySelector('ytd-watch-metadata h1, h1.title');
+    return (h && h.textContent.trim()) || document.title.replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, '').trim();
+  }
+
+  function ytDuration(id) {
+    const p = ytPlayer();
+    if (p.id === id && !p.ad && p.duration > 0) return p.duration;
+    if (ytAd() || !ytPageOn(id)) return 0;
+    const v = ytVideo();
+    if (v && isFinite(v.duration) && v.duration > 0) return v.duration;
+    const shown = document.querySelector('#movie_player .ytp-time-duration');
+    const secs = shown ? parseClock(shown.textContent) : 0;
+    return secs > 0 ? secs : 0;
+  }
+
+  const fmtLength = s => {
+    s = Math.round(s);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  };
 
   function leaveVideo() {
     if (history.length > 1) history.back();
     else location.href = `${location.origin}/`;
   }
 
+  let gateView = null; // what the video prompt currently shows
+  const leftText = s => (s < 600 ? fmtClock(s) : fmtMin(s));
+
+  const whenVisible = () => new Promise(resolve => {
+    if (document.visibilityState === 'visible') return resolve();
+    const f = () => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', f);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', f);
+  });
+
   async function maybeShowVideoGate(id) {
     if (gateShownFor === id) return;
     gateShownFor = id;
-    // Wait (up to ~6 s) for the player to know the length and title.
-    let duration = 0;
-    for (let i = 0; i < 12 && ytVideoId() === id; i++) {
-      duration = ytDuration(id);
-      if (duration) break;
+    // A tab opened in the background waits until you look at it, so the
+    // prompt shows today's numbers as they are then.
+    await whenVisible();
+    // Give the player a moment (up to ~3 s) to know the length.
+    for (let i = 0; i < 6 && ytVideoId() === id && !ytDuration(id); i++) {
       await new Promise(r => setTimeout(r, 500));
     }
     if (ytVideoId() !== id || gateFor !== id || overlayKind === 'state') return;
@@ -284,21 +341,25 @@
     if (!info) return;
     if (info.approved) { approve(id, false); return; }
     applyStatus(info.status);
-    if (overlayKind === 'state') return;
-    const left = info.status.leftSeconds;
-    const title = ytTitle();
-    const cost = duration ? Math.max(0, duration - info.charged) : 0;
-    const lines = [];
+    if (overlayKind === 'state' || gateFor !== id) return;
+    renderVideoGate(id, info.charged);
+  }
+
+  function renderVideoGate(id, charged) {
+    const left = status.leftSeconds;
+    const title = ytTitle(id);
+    const duration = ytDuration(id);
+    const cost = duration ? Math.max(0, duration - charged) : 0;
+    gateView = { id, charged, duration, leftText: leftText(left), title };
+
+    const lines = [
+      ['Title', title],
+      ['Length', duration ? `${fmtLength(duration)}${charged ? ` (${fmtMin(charged)} already counted today)` : ''}` : 'checking…'],
+      ['Time left', `${leftText(left)} today`],
+    ];
     const buttons = [];
-    if (!duration) {
-      lines.push(`Length unknown. You have ${fmtMin(left)} left today.`);
-      buttons.push({ label: 'Watch', primary: true, onClick: () => approve(id, true, title, 0) });
-    } else if (cost <= left) {
-      lines.push(`This video is ${fmtMin(duration)}${info.charged ? ` (${fmtMin(cost)} still to count)` : ''}.`);
-      lines.push(`You have ${fmtMin(left)} left today; it would leave you ${fmtMin(left - cost)}.`);
-      buttons.push({ label: 'Watch', primary: true, onClick: () => approve(id, true, title, duration) });
-    } else {
-      lines.push(`This video is ${fmtMin(duration)}, and you have ${fmtMin(left)} left today.`);
+    if (duration && cost > left) {
+      lines.push('This video is longer than the time you have left.');
       buttons.push({ label: `Watch the first ${fmtMin(left)}`, primary: true, onClick: () => approve(id, true, title, duration) });
       buttons.push({
         label: 'Save for later',
@@ -307,9 +368,22 @@
           leaveVideo();
         },
       });
+    } else {
+      buttons.push({ label: 'Watch', primary: true, onClick: () => approve(id, true, title, duration) });
     }
     buttons.push({ label: 'Not now', onClick: leaveVideo });
-    showCover('video', { title: 'Watch this video?', subtitle: title, lines, buttons });
+    showCover('video', { title: 'Watch this video?', lines, buttons });
+  }
+
+  // Redraw the prompt if the length turns up or the time left changes
+  // (e.g. you watched something in another tab).
+  function refreshVideoGate(id) {
+    if (overlayKind !== 'video' || !gateView || gateView.id !== id || !status) return;
+    const d = ytDuration(id);
+    const changed = (d && Math.round(d) !== Math.round(gateView.duration))
+      || leftText(status.leftSeconds) !== gateView.leftText
+      || ytTitle(id) !== gateView.title;
+    if (changed) renderVideoGate(id, gateView.charged);
   }
 
   async function approve(id, tell, title, duration) {
@@ -345,10 +419,12 @@
       pendingVideoMeta = id ? { id, duration: 0 } : null;
       gateShownFor = null;
       if (overlayKind === 'video') hideCover();
+      gateView = null;
       gateFor = id && !approved.has(id) ? id : null;
     }
     const v = ytVideo();
     if (gateFor && overlayKind !== 'state') maybeShowVideoGate(gateFor);
+    if (gateFor) refreshVideoGate(gateFor);
     if (overlayKind || gateFor) { pauseAllMedia(); if (v) lastTime = v.currentTime; return; }
 
     if (id && v && !v.paused && !ytAd()) {
@@ -416,6 +492,7 @@
     applyStatus(res.status);
     setInterval(tick, 1000);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') report(true); });
+    document.addEventListener('fullscreenchange', renderTimer);
   }
 
   start();
