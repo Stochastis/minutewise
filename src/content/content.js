@@ -7,7 +7,6 @@
   window.__thresholdLoaded = true;
 
   const IDLE_MS = 2 * 60 * 1000;      // no input for 2 min = idle
-  const PAUSED_IDLE_MS = 30 * 1000;   // on a paused video, idle sooner
   const REPORT_EVERY_S = 5;
 
   let group = null;
@@ -361,10 +360,12 @@
       lastTime = t;
       const d = ytDuration(id);
       if (d && pendingVideoMeta) pendingVideoMeta.duration = d;
-    } else {
+    } else if (id) {
+      // On a video page, nothing counts while the video isn't playing.
       if (v) lastTime = v.currentTime;
-      const idleLimit = id ? PAUSED_IDLE_MS : IDLE_MS;
-      if (visibleAndFocused() && Date.now() - lastInput < idleLimit) pendingBrowseSeconds += 1;
+    } else if (visibleAndFocused() && Date.now() - lastInput < IDLE_MS) {
+      // Home page, search, channels: browsing time, at the group's browsing rate.
+      pendingBrowseSeconds += 1;
     }
   }
 
