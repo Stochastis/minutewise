@@ -339,7 +339,8 @@
     if (ytVideoId() !== id || gateFor !== id || overlayKind === 'state') return;
     const info = await send({ type: 'videoInfo', groupId: group.id, videoId: id });
     if (!info) return;
-    if (info.approved) { approve(id, false); return; }
+    // Every fresh load of a video asks again (reloads included). Only going
+    // back and forth within this page skips the prompt (the 'approved' set).
     applyStatus(info.status);
     if (overlayKind === 'state' || gateFor !== id) return;
     renderVideoGate(id, info.charged);
