@@ -484,6 +484,9 @@
     });
   }
 
+  // Pages that don't count as browsing at all: the subscriptions feed is a
+  // finite list of new uploads, not an endless stream of recommendations.
+  const FREE_YT_PAGES = ['/feed/subscriptions'];
   let unheldWarned = null;
   function youtubeTick() {
     const yt = group.youtube || {};
@@ -526,7 +529,8 @@
     } else if (id) {
       // On a video page, nothing counts while the video isn't playing.
       if (v) lastTime = v.currentTime;
-    } else if (visibleAndFocused() && Date.now() - lastInput < IDLE_MS) {
+    } else if (!FREE_YT_PAGES.some(p => location.pathname.startsWith(p))
+        && visibleAndFocused() && Date.now() - lastInput < IDLE_MS) {
       // Home page, search, channels: browsing time, at the group's browsing rate.
       pendingBrowseSeconds += 1;
     }
