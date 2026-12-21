@@ -4,7 +4,7 @@ A Brave (Chromium) extension for opening time-wasting sites on purpose instead o
 
 - **Groups** of sites share a daily budget that can differ by weekday, plus open hours.
 - **The gate:** a limited site shows a short pause, then lets you open it for a 5 or 10 minute session. A corner timer runs, and a "Session over" screen covers the site at the end.
-- **YouTube:** no site-level gate; instead a prompt before each new video shows its length against what you have left. Time counts as minutes of video played (2x speed saves nothing), capped at the video's length. Paused time is free, browsing (home page, search, channels) counts at half rate, the subscriptions feed and the video prompt itself are free, and Shorts are blocked.
+- **YouTube:** no site-level gate; instead a prompt before each new video shows its length against what you have left. Time counts as minutes of video played (2x speed saves nothing), capped at the video's length. Paused time is free, browsing (home page, search, channels) counts at half rate, the subscriptions feed, Watch Later and other playlists, history and the video prompt itself are free, and Shorts are blocked.
 - **Settings wait:** tightening saves instantly. Loosening needs a 5-minute wait (10 minutes during night mode, 9:30 PM to 6 AM). The timer restarts if you leave the tab, and a "Still here" button must be clicked every 45 to 90 seconds.
 - The day resets at 4 AM, and all data stays in the browser.
 

@@ -484,9 +484,11 @@
     });
   }
 
-  // Pages that don't count as browsing at all: the subscriptions feed is a
-  // finite list of new uploads, not an endless stream of recommendations.
-  const FREE_YT_PAGES = ['/feed/subscriptions'];
+  // Pages that don't count as browsing at all: finite lists you chose, not an
+  // endless stream of recommendations. Subscriptions feed, Watch Later and
+  // other playlists (/playlist?list=...), your list of playlists, and history.
+  // Videos opened from them are /watch pages and count as usual.
+  const FREE_YT_PAGES = ['/feed/subscriptions', '/playlist', '/feed/playlists', '/feed/history'];
   let unheldWarned = null;
   function youtubeTick() {
     const yt = group.youtube || {};
