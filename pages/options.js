@@ -1,4 +1,4 @@
-import { DAYS, normalizeDomain, formatMinutes } from '../src/lib/core.js';
+import { DAYS, normalizeDomain, formatMinutes, parseChannelInput } from '../src/lib/core.js';
 
 const $ = id => document.getElementById(id);
 const send = msg => chrome.runtime.sendMessage(msg);
@@ -54,7 +54,48 @@ function renderGroup(g) {
   card.append(el('h3', {}, 'Daily budget and open hours'), el('div', { style: 'overflow-x: auto' }, table));
   card.append(el('label', { className: 'check', style: 'margin-top: 10px' },
     el('input', { type: 'checkbox', className: 'hoursEnabled', checked: !!g.hoursEnabled }), 'Close outside the open hours'));
+  if (g.type === 'youtube') card.append(renderChannels(g.youtube.channels || []));
   return card;
+}
+
+// Special channels: cheap (half rate) or free, for videos newer than a set age.
+function channelRow(c) {
+  const mode = el('select', { className: 'chan-mode', 'aria-label': 'Counts as' },
+    el('option', { value: 'cheap', textContent: 'Cheap (half rate)' }),
+    el('option', { value: 'free', textContent: 'Free (not counted)' }));
+  mode.value = c.mode;
+  const row = el('tr', { className: 'chan-row', dataset: { key: c.key } },
+    el('td', {}, el('input', { type: 'text', className: 'chan-name', value: c.name || '', placeholder: c.key, 'aria-label': 'Name' }),
+      el('div', { className: 'muted small' }, c.key)),
+    el('td', {}, mode),
+    el('td', {}, el('input', { type: 'number', min: 1, className: 'chan-age', value: c.maxAgeDays ?? '', placeholder: 'any age', 'aria-label': 'Maximum video age in days' })),
+    el('td', {}, el('button', { textContent: 'Remove', onclick: () => { row.remove(); markDirty(); } })));
+  return row;
+}
+
+function renderChannels(channels) {
+  const box = el('div', { className: 'channels' });
+  const table = el('table', { className: 'days chan-table' },
+    el('tr', {}, el('th', {}, 'Channel'), el('th', {}, 'Counts as'), el('th', {}, 'Only videos newer than (days)'), el('th', {})));
+  channels.forEach(c => table.append(channelRow(c)));
+  const input = el('input', { type: 'text', className: 'chan-input', placeholder: 'Channel link or @handle', style: 'min-width: 260px' });
+  const note = el('span', { className: 'muted small' });
+  const add = () => {
+    const key = parseChannelInput(input.value);
+    if (!key) { note.textContent = 'Paste a link like youtube.com/@name or youtube.com/channel/UC…, or type @name.'; return; }
+    if (table.querySelector(`.chan-row[data-key="${CSS.escape(key)}"]`)) { note.textContent = `${key} is already in the list.`; return; }
+    table.append(channelRow({ key, name: '', mode: 'cheap', maxAgeDays: 30 }));
+    input.value = '';
+    note.textContent = '';
+    markDirty();
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  box.append(
+    el('h3', {}, 'Special channels'),
+    el('p', { className: 'muted small' }, 'Videos from these channels count at half rate (cheap) or not at all (free), but only while they are newer than the age you set, so an old back catalogue still counts in full. Adding a channel, making one free or allowing older videos goes through the settings wait.'),
+    el('div', { style: 'overflow-x: auto' }, table),
+    el('div', { className: 'row', style: 'margin-top: 8px' }, input, el('button', { textContent: 'Add channel', onclick: add }), note));
+  return box;
 }
 
 function render() {
@@ -156,7 +197,20 @@ function readForm() {
       hours: DAYS.map((_, i) => ({ open: card.querySelector(`.o${i}`).value || '00:00', close: card.querySelector(`.c${i}`).value || '23:59' })),
     };
     if (type === 'youtube') {
-      g.youtube = { ...(old && old.youtube), browsingRate: Number(card.querySelector('.rate').value), blockShorts: card.querySelector('.shorts').checked };
+      g.youtube = {
+        ...(old && old.youtube),
+        browsingRate: Number(card.querySelector('.rate').value),
+        blockShorts: card.querySelector('.shorts').checked,
+        channels: [...card.querySelectorAll('.chan-row')].map(r => {
+          const age = r.querySelector('.chan-age').value.trim();
+          return {
+            key: r.dataset.key,
+            name: r.querySelector('.chan-name').value.trim(),
+            mode: r.querySelector('.chan-mode').value,
+            maxAgeDays: age === '' ? null : Math.max(1, Math.round(Number(age)) || 1),
+          };
+        }),
+      };
     }
     return g;
   });

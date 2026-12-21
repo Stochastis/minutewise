@@ -35,7 +35,7 @@ export function defaultConfig() {
         sessionChoices: [],
         hoursEnabled: true,
         hours: standardHours(),
-        youtube: { browsingRate: 0.5, blockShorts: true },
+        youtube: { browsingRate: 0.5, blockShorts: true, channels: [] },
       },
     ],
   };
@@ -153,6 +153,50 @@ export function findGroupForUrl(config, url) {
 
 // ---------- tightening vs loosening ----------
 
+// ---------- special YouTube channels ----------
+// An entry: { key: '@handle' or 'UC…' channel id, name, mode: 'cheap' | 'free',
+// maxAgeDays: number, or null for any age }. Cheap videos count at half rate,
+// free ones not at all, but only while the video is newer than maxAgeDays.
+
+export const CHANNEL_RATES = { cheap: 0.5, free: 0 };
+
+// Accepts a channel link (youtube.com/@name, youtube.com/channel/UC…), an
+// @handle or a bare channel id. Returns the key, or null.
+export function parseChannelInput(input) {
+  let s = String(input || '').trim();
+  if (!s) return null;
+  const m = s.match(/youtube\.com\/(@[\w.\-%]+|channel\/(UC[\w-]{22}))/i);
+  if (m) s = m[2] || m[1];
+  s = decodeURIComponent(s);
+  if (/^UC[\w-]{22}$/.test(s)) return s;
+  if (/^@[\w.\-\u00C0-\uFFFF]{1,100}$/.test(s)) return s.toLowerCase();
+  if (/^[\w.\-]{3,100}$/.test(s)) return `@${s.toLowerCase()}`;
+  return null;
+}
+
+export function channelMatches(entry, meta) {
+  if (!entry || !meta) return false;
+  if (entry.key.startsWith('UC')) return meta.channelId === entry.key;
+  return !!meta.handle && `@${String(meta.handle).replace(/^@/, '')}`.toLowerCase() === entry.key;
+}
+
+// What a video costs per minute watched, given its channel and upload date.
+export function videoRate(group, meta, nowMs = Date.now()) {
+  const channels = (group.youtube && group.youtube.channels) || [];
+  const entry = channels.find(c => channelMatches(c, meta));
+  if (!entry) return { rate: 1 };
+  const name = entry.name || ''; // the prompt falls back to the channel's name on YouTube, then the key
+  if (entry.maxAgeDays) {
+    const published = meta.publishDate ? Date.parse(meta.publishDate) : NaN;
+    if (!isFinite(published)) return { rate: 1, channel: name, key: entry.key, mode: entry.mode, note: 'upload date unknown, so it counts normally' };
+    const ageDays = (nowMs - published) / 86400000;
+    if (ageDays > entry.maxAgeDays) {
+      return { rate: 1, channel: name, key: entry.key, mode: entry.mode, note: `older than ${entry.maxAgeDays} days, so it counts normally` };
+    }
+  }
+  return { rate: CHANNEL_RATES[entry.mode] ?? 1, channel: name, key: entry.key, mode: entry.mode };
+}
+
 // Returns plain-language reasons a new config is looser than the old one.
 // An empty list means the change only tightens (or is neutral) and can be
 // saved straight away.
@@ -186,6 +230,14 @@ export function loosenings(a, b) {
     if (oldG.youtube && newG.youtube) {
       if (Number(newG.youtube.browsingRate) < Number(oldG.youtube.browsingRate)) r.push(`${label}: browsing counts less`);
       if (oldG.youtube.blockShorts && !newG.youtube.blockShorts) r.push(`${label}: Shorts unblocked`);
+      const oldCh = oldG.youtube.channels || [];
+      for (const c of newG.youtube.channels || []) {
+        const name = c.name || c.key;
+        const o = oldCh.find(x => x.key === c.key);
+        if (!o) { r.push(`${label}: special channel added (${name}, ${c.mode})`); continue; }
+        if ((CHANNEL_RATES[c.mode] ?? 1) < (CHANNEL_RATES[o.mode] ?? 1)) r.push(`${label}: ${name} changed to ${c.mode}`);
+        if (o.maxAgeDays && (!c.maxAgeDays || c.maxAgeDays > o.maxAgeDays)) r.push(`${label}: ${name} allows older videos`);
+      }
     }
   }
   return r;
@@ -215,6 +267,13 @@ export function validateConfig(c) {
       if (seen.has(s)) errors.push(`${s} is in more than one group`);
       seen.add(s);
     }
+    for (const c of (g.youtube && g.youtube.channels) || []) {
+      if (!c.key || parseChannelInput(c.key) !== c.key) errors.push(`"${g.name}": "${c.key}" isn't a channel @handle or id`);
+      if (!(c.mode in CHANNEL_RATES)) errors.push(`"${g.name}": ${c.key} must be cheap or free`);
+      if (c.maxAgeDays !== null && !(Number(c.maxAgeDays) > 0)) errors.push(`"${g.name}": ${c.key} needs a maximum age above 0 days, or none`);
+    }
+    const keys = ((g.youtube && g.youtube.channels) || []).map(c => c.key);
+    if (new Set(keys).size !== keys.length) errors.push(`"${g.name}": a channel is listed twice`);
     if (g.type === 'session' && !g.sessionChoices.length) errors.push(`"${g.name}": add at least one session length`);
     for (const h of g.hours || []) {
       if (!/^\d{2}:\d{2}$/.test(h.open) || !/^\d{2}:\d{2}$/.test(h.close)) errors.push(`"${g.name}": times must look like 07:00`);

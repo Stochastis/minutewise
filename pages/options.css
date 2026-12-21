@@ -34,3 +34,6 @@ table.days input[type="number"] { width: 72px; }
 .still { position: fixed; }
 
 .panel .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.channels { margin-top: 18px; }
+.chan-table input.chan-name { width: 200px; }
+.chan-table input.chan-age { width: 90px; }

@@ -379,6 +379,20 @@
     return secs > 0 ? secs : 0;
   }
 
+  // The video's channel and upload date (for special channels).
+  function ytChannel(id) {
+    const p = ytPlayer();
+    const out = { channelId: null, handle: null, name: '', publishDate: null };
+    if (p.id === id) Object.assign(out, { channelId: p.channelId || null, handle: p.handle || null, name: p.author || '', publishDate: p.publishDate || null });
+    if (!out.handle && ytPageOn(id)) {
+      const a = document.querySelector('ytd-watch-metadata a[href^="/@"], ytd-video-owner-renderer a[href^="/@"]');
+      const m = a && a.getAttribute('href').match(/^\/@([^/?#]+)/);
+      if (m) out.handle = decodeURIComponent(m[1]);
+      if (!out.name && a) out.name = a.textContent.trim();
+    }
+    return out;
+  }
+
   const fmtLength = s => {
     s = Math.round(s);
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
@@ -414,33 +428,43 @@
       trace('prompt: dropped', { video: id, now: ytVideoId(), gateFor, overlayKind });
       return;
     }
-    const info = await send({ type: 'videoInfo', groupId: group.id, videoId: id });
+    const channel = ytChannel(id);
+    const info = await send({ type: 'videoInfo', groupId: group.id, videoId: id, channel });
     if (!info) { trace('prompt: no answer', { video: id }); log('no answer for video', id, '- will try again'); gateShownFor = null; return; }
     // Every fresh load of a video asks again (reloads included). Only going
     // back and forth within this page skips the prompt (the 'approved' set).
     applyStatus(info.status);
     if (overlayKind === 'state' || gateFor !== id) { trace('prompt: dropped after answer', { video: id, gateFor, overlayKind }); return; }
-    renderVideoGate(id, info.charged);
+    renderVideoGate(id, info.charged, info.cost || { rate: 1 }, channel.name);
     trace('prompt: shown', { video: id, length: Math.round(ytDuration(id)), cover: !coverEl.hidden, attached: host.isConnected });
     log('asking about video', id);
   }
 
-  function renderVideoGate(id, charged) {
+  function renderVideoGate(id, charged, price, channelName) {
     const left = status.leftSeconds;
     const title = ytTitle(id);
     const duration = ytDuration(id);
-    const cost = duration ? Math.max(0, duration - charged) : 0;
-    gateView = { id, charged, duration, leftText: leftText(left), title };
+    const rate = price.rate;
+    const remaining = duration ? Math.max(0, duration - charged) : 0; // minutes of video still unpaid
+    const cost = remaining * rate;                                     // what they'd take from the budget
+    gateView = { id, charged, duration, leftText: leftText(left), title, price, channelName };
 
-    const lines = [
-      ['Title', title],
-      ['Length', duration ? `${fmtLength(duration)}${charged ? ` (${fmtMin(charged)} already counted today)` : ''}` : 'checking…'],
-      ['Time left', `${leftText(left)} today`],
-    ];
+    const lines = [['Title', title]];
+    const chan = price.channel || channelName || price.key;
+    if (chan) {
+      let note = '';
+      if (price.note) note = ` (special channel, but this video is ${price.note})`;
+      else if (price.mode === 'free') note = ' (free channel: doesn\'t count)';
+      else if (price.mode === 'cheap') note = ' (cheap channel: counts at half rate)';
+      lines.push(['Channel', `${chan}${note}`]);
+    }
+    lines.push(['Length', duration ? `${fmtLength(duration)}${charged ? ` (${fmtMin(charged)} already watched today)` : ''}` : 'checking…']);
+    if (duration && rate !== 1) lines.push(['Costs', rate === 0 ? 'nothing' : `${fmtMin(cost)} of your time`]);
+    lines.push(['Time left', `${leftText(left)} today`]);
     const buttons = [];
     if (duration && cost > left) {
       lines.push('This video is longer than the time you have left.');
-      buttons.push({ label: `Watch the first ${fmtMin(left)}`, primary: true, onClick: () => approve(id, true, title, duration) });
+      buttons.push({ label: `Watch the first ${fmtMin(left / rate)}`, primary: true, onClick: () => approve(id, true, title, duration) });
       buttons.push({
         label: 'Save for later',
         onClick: async () => {
@@ -463,7 +487,7 @@
     const changed = (d && Math.round(d) !== Math.round(gateView.duration))
       || leftText(status.leftSeconds) !== gateView.leftText
       || ytTitle(id) !== gateView.title;
-    if (changed) renderVideoGate(id, gateView.charged);
+    if (changed) renderVideoGate(id, gateView.charged, gateView.price, gateView.channelName);
   }
 
   async function approve(id, tell, title, duration) {
@@ -528,6 +552,10 @@
       lastTime = t;
       const d = ytDuration(id);
       if (d && pendingVideoMeta) pendingVideoMeta.duration = d;
+      if (pendingVideoMeta && !pendingVideoMeta.channelChecked) {
+        const c = ytChannel(id);
+        if (c.channelId || c.handle) Object.assign(pendingVideoMeta, c, { channelChecked: true });
+      }
     } else if (id) {
       // On a video page, nothing counts while the video isn't playing.
       if (v) lastTime = v.currentTime;

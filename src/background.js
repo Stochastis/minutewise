@@ -1,6 +1,6 @@
 import {
   defaultConfig, dayKeyFor, budgetSeconds, closedStatus, findGroupForUrl,
-  loosenings, validateConfig, settingsWaitSeconds, nightModeActive, nextResetMs, formatClock,
+  loosenings, validateConfig, settingsWaitSeconds, nightModeActive, nextResetMs, formatClock, videoRate,
 } from './lib/core.js';
 
 // ---------- state ----------
@@ -193,11 +193,14 @@ async function onUsage(msg) {
         const v = S.videos[dk][msg.video.id] || (S.videos[dk][msg.video.id] = { charged: 0, approved: true });
         if (msg.video.duration > 0) v.duration = msg.video.duration;
         // Video minutes, capped at the runtime: rewatching or 2x speed
-        // never changes what a video costs.
+        // never changes what a video costs. 'charged' is minutes of video
+        // watched; the budget pays them at the channel's rate (special
+        // channels count at half rate or not at all).
         const room = v.duration > 0 ? Math.max(0, v.duration - v.charged) : Infinity;
-        const charge = Math.min(msg.video.seconds, room);
-        v.charged += charge;
-        add += charge;
+        const watched = Math.min(msg.video.seconds, room);
+        const { rate } = videoRate(g, msg.video, now);
+        v.charged += watched;
+        add += watched * rate;
         save('videos');
       }
     } else {
@@ -343,7 +346,9 @@ const handlers = {
     const g = groupById(msg.groupId);
     if (!g) return null;
     const v = (S.videos[today()] || {})[msg.videoId];
-    return { approved: !!(v && v.approved), charged: v ? v.charged : 0, status: statusFor(g) };
+    const cost = videoRate(g, msg.channel || {});
+    diag('video rate', { tab: sender.tab && sender.tab.id, video: msg.videoId, channel: msg.channel, ...cost });
+    return { cost, approved: !!(v && v.approved), charged: v ? v.charged : 0, status: statusFor(g) };
   },
   async approveVideo(msg, sender) {
     diag('video approved', { tab: sender.tab && sender.tab.id, video: msg.videoId });
