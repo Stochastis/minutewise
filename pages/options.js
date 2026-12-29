@@ -142,7 +142,7 @@ async function diagEntries() {
 function diagText(entries) {
   const time = t => { const d = new Date(t); return `${d.toLocaleTimeString([], { hour12: false })}.${String(d.getMilliseconds()).padStart(3, '0')}`; };
   const lines = [
-    `Threshold ${chrome.runtime.getManifest().version} diagnostics, copied ${new Date().toString()}`,
+    `Minutewise ${chrome.runtime.getManifest().version} diagnostics, copied ${new Date().toString()}`,
     navigator.userAgent,
     `${entries.length} entries. page = a YouTube tab (each load has its own id); bg = the background worker. vis: v = tab showing, h = hidden.`,
     '',

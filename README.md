@@ -1,4 +1,4 @@
-# Threshold
+# Minutewise
 
 A Brave (Chromium) extension for opening time-wasting sites on purpose instead of on autopilot.
 
@@ -18,13 +18,13 @@ A Brave (Chromium) extension for opening time-wasting sites on purpose instead o
 
 ## Install in Brave (Windows)
 
-1. Copy this `threshold` folder somewhere it will stay, e.g. `C:\Users\<you>\Threshold`.
+1. Copy this `minutewise` folder somewhere it will stay, e.g. `C:\Users\<you>\Minutewise`.
 2. Open `brave://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and choose the `threshold` folder (the one with `manifest.json`).
-4. Click **Details** on Threshold and turn on **Allow in Private**. Without this, private windows skip every limit.
+3. Click **Load unpacked** and choose the `minutewise` folder (the one with `manifest.json`).
+4. Click **Details** on Minutewise and turn on **Allow in Private**. Without this, private windows skip every limit.
 5. Pin it from the puzzle-piece menu to see time left at a glance.
 
-After changing files, press the reload arrow on Threshold's card in `brave://extensions`.
+After changing files, press the reload arrow on Minutewise's card in `brave://extensions`.
 
 ## Files
 

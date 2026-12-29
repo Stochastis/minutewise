@@ -411,7 +411,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const h = handlers[msg && msg.type];
   if (!h) return false;
   ready.then(() => h(msg, sender)).then(sendResponse, err => {
-    console.error('Threshold:', msg.type, err);
+    console.error('Minutewise:', msg.type, err);
     sendResponse(null);
   });
   return true;

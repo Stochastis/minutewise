@@ -3,8 +3,8 @@
 // when a session ends or the day's budget runs out, and on YouTube puts a
 // prompt in front of each new video.
 (() => {
-  if (window.top !== window || window.__thresholdLoaded) return;
-  window.__thresholdLoaded = true;
+  if (window.top !== window || window.__minutewiseLoaded) return;
+  window.__minutewiseLoaded = true;
 
   const IDLE_MS = 2 * 60 * 1000;      // no input for 2 min = idle
   const REPORT_EVERY_S = 5;
@@ -29,7 +29,7 @@
   let pendingBrowseSeconds = 0;
   let pendingVideoMeta = null;
 
-  const log = (...a) => console.info('[Threshold]', ...a);
+  const log = (...a) => console.info('[Minutewise]', ...a);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const onYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
   let helloPending = true;
@@ -65,7 +65,7 @@
     if (v === lastVis) return;
     lastVis = v;
     trace(v === 'visible' ? 'tab shown' : 'tab hidden', via === 'event' ? {} : { via: 'check (no event)' });
-    for (const f of [...visWatchers]) { try { f(v); } catch (e) { console.error('[Threshold]', e); } }
+    for (const f of [...visWatchers]) { try { f(v); } catch (e) { console.error('[Minutewise]', e); } }
   }
   function watchVisibility() {
     if (visWatching) return;
@@ -130,7 +130,7 @@
   let host, root, timerEl, coverEl, overlayKind = null;
 
   function buildUi() {
-    host = document.createElement('threshold-ui');
+    host = document.createElement('minutewise-ui');
     host.style.cssText = 'all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;';
     root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `
@@ -351,9 +351,9 @@
   // Ask YouTube's player (through youtube-main.js) about the current video.
   function ytPlayer() {
     const root = document.documentElement;
-    delete root.dataset.thresholdPlayer;
-    document.dispatchEvent(new CustomEvent('threshold:ask'));
-    try { return JSON.parse(root.dataset.thresholdPlayer || '{}'); } catch { return {}; }
+    delete root.dataset.minutewisePlayer;
+    document.dispatchEvent(new CustomEvent('minutewise:ask'));
+    try { return JSON.parse(root.dataset.minutewisePlayer || '{}'); } catch { return {}; }
   }
   const ytPageOn = id => {
     const flexy = document.querySelector('ytd-watch-flexy[video-id]');
@@ -588,7 +588,7 @@
   let tickFailed = false;
   function tick() {
     try { tickInner(); } catch (e) {
-      console.error('[Threshold] tick failed', e);
+      console.error('[Minutewise] tick failed', e);
       if (!tickFailed) { tickFailed = true; trace('error in loop', { error: String((e && e.stack) || e).slice(0, 300) }); }
     }
   }
@@ -632,7 +632,7 @@
   function showWaitingCover() {
     if (!host) buildUi();
     showCover('waiting', {
-      title: 'Threshold is starting…',
+      title: 'Minutewise is starting…',
       lines: ['Videos stay paused until it has checked your limits. If this doesn\'t go away, reload the page.'],
       buttons: [{ label: 'Reload page', primary: true, onClick: () => location.reload() }],
     });

@@ -2,8 +2,8 @@
 // can ask YouTube's player directly for the current video's id, title,
 // length, channel and upload date. The player knows the length as soon as the video page loads, even
 // before any video data has been fetched. The content script asks by firing a
-// 'threshold:ask' event and reads the answer from a data attribute.
-document.addEventListener('threshold:ask', () => {
+// 'minutewise:ask' event and reads the answer from a data attribute.
+document.addEventListener('minutewise:ask', () => {
   const out = {};
   try {
     const p = document.getElementById('movie_player');
@@ -28,5 +28,5 @@ document.addEventListener('threshold:ask', () => {
       }
     }
   } catch (e) { /* player not ready */ }
-  document.documentElement.dataset.thresholdPlayer = JSON.stringify(out);
+  document.documentElement.dataset.minutewisePlayer = JSON.stringify(out);
 });
